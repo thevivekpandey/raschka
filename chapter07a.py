@@ -6,7 +6,45 @@ from torch.utils.data import Dataset
 import torch
 import tiktoken
 from torch.utils.data import Dataset, DataLoader
+from gpt_download import download_and_load_gpt2
+from gpt import GPTModel
+from gpt_download import load_weights_into_gpt
+from chapter05 import calc_loss_loader, train_model_simple
 
+def generate(model, idx, max_new_tokens, context_size, temperature=0.0, top_k=None, eos_id=None):
+   for _ in range(max_new_tokens):
+      idx_cond = idx[:, -context_size:] 
+      with torch.no_grad():
+         logits = model(idx_cond)
+      logits = logits[:, -1, :]
+      
+      if top_k is not None:
+         top_logits, _ = torch.topk(logits, top_k)
+         logits = torch.where(
+                          condition=logits < top_logits[:,-1],
+                          input=torch.tensor(float('-inf')).to(logits.device),
+                          other=logits)
+      
+      if temperature > 0.0:
+          logits = logits / temperature
+          probs = torch.softmax(logits, dim=-1)
+          idx_next = torch.multinomial(probs, num_samples=1)
+      else:
+          idx_next = torch.argmax(logits, dim=-1, keepdim=True)
+      if idx_next == eos_id:
+          break
+      idx = torch.cat((idx, idx_next), dim=1)
+   return idx
+
+def text_to_token_ids(text, tokenizer):
+   encoded = tokenizer.encode(text, allowed_special={'<|endoftext|>'})
+   encoded_tensor = torch.tensor(encoded).unsqueeze(0)
+   return encoded_tensor
+
+def token_ids_to_text(token_ids, tokenizer):
+   flat = token_ids.squeeze(0)
+   return tokenizer.decode(flat.tolist())
+          
 class InstructionDataset(Dataset):
    def __init__(self, data, tokenizer):
       self.data = data
@@ -185,6 +223,52 @@ if __name__ == "__main__":
                      drop_last=True,
                      num_workers=num_workers)
 
-   print("Train loader:")
-   for inputs, targets in train_loader:
-      print(inputs.shape, targets.shape)
+   #print("Train loader:")
+   #for inputs, targets in train_loader:
+   #   print(inputs.shape, targets.shape)
+
+   
+   CONFIG = {
+      "vocab_size": 50257,
+      "context_length": 1024,
+      "drop_rate": 0.0,
+      "qkv_bias": True,
+      "emb_dim": 1024,
+      "n_layers": 24,
+      "n_heads": 16
+   }
+   
+   model_size = "355M"
+   
+   settings, params = download_and_load_gpt2(model_size=model_size, models_dir="gpt2")
+   
+   model = GPTModel(CONFIG)
+   load_weights_into_gpt(model, params)
+   model.eval()
+   
+   torch.manual_seed(123)
+   input_text = format_input(val_data[0])
+   print("-----------")
+   print(input_text)
+
+   token_ids = generate(model=model,
+                        idx=text_to_token_ids(input_text, tokenizer),
+                        max_new_tokens=35,
+                        context_size=CONFIG["context_length"],
+                        eos_id=50256)
+   generate_text = token_ids_to_text(token_ids, tokenizer)
+   response_text = generate_text
+   print("-----------")
+   print(response_text)
+   print("-----------")
+
+   device = "cuda"
+   model.to(device)
+
+   with torch.no_grad():
+       train_loss = calc_loss_loader(train_loader, model, device, num_batches=5)
+       val_loss = calc_loss_loader(val_loader, model, device, num_batches=5)
+
+   print("Training losss:", train_loss)
+   print("Validation losss:", val_loss)
+
