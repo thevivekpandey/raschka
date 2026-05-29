@@ -41,7 +41,7 @@ def download_and_unzip_spam_data(
 
    original_file_path = Path(extracted_path) / "SMSSpamCollection"
    os.rename(original_file_path, data_file_path)
-   print(f"File downloaded and saed as {data_file_path}")
+   print(f"File downloaded and saved as {data_file_path}")
 
 def create_balanced_dataset(df):
    num_spam = df[df["Label"] == "spam"].shape[0]
@@ -69,7 +69,7 @@ class SpamDataset(Dataset):
          self.max_length = self._longest_encoded_length()
       else:
          self.max_length = max_length
-         self.encoded_texts = [encoded_text[:self.max_length] for encoded_text in self.encoded_text]
+         self.encoded_texts = [encoded_text[:self.max_length] for encoded_text in self.encoded_texts]
 
       self.encoded_texts = [
          encoded_text + [pad_token_id] * (self.max_length - len(encoded_text))
@@ -174,16 +174,16 @@ def train_classifier_simple(
                   f"Val loss {val_loss: .3f}")
             train_acc = calc_accuracy_loader(train_loader, model, device, num_batches=10)
             val_acc  = calc_accuracy_loader(val_loader, model, device, num_batches=10)
-            train_losses.append(train_loss)
-            val_losses.append(val_loss)
+            train_losses.append(train_loss.item())
+            val_losses.append(val_loss.item())
             train_accs.append(train_acc)
             val_accs.append(val_acc)
 
             print(f"Train acc {train_acc: .3f}")
             print(f"Val acc {val_acc: .3f}")
-   return train_losses, val_losses, train_accs, val_accs, examples_sen
+   return train_losses, val_losses, train_accs, val_accs, examples_seen
 
-def plot_values(epochs_seen, example_seen, train_values, val_values, label="loss"):
+def plot_values(epochs_seen, examples_seen, train_values, val_values, label="loss"):
    fig, ax1 = plt.subplots(figsize=(5, 3))
 
    ax1.plot(epochs_seen, train_values, label=f"Training {label}")
@@ -195,7 +195,7 @@ def plot_values(epochs_seen, example_seen, train_values, val_values, label="loss
    ax1.legend()
 
    ax2 = ax1.twiny()
-   ax2.plot(examples_seen, train_value, alpha=0)
+   ax2.plot(examples_seen, train_values, alpha=0)
    ax2.set_xlabel("Examples seen")
 
    fig.tight_layout()
@@ -289,7 +289,7 @@ if __name__ == "__main__":
    #print(token_ids_to_text(token_ids, tokenizer))
 
    for param in model.parameters():
-      param.require_grad = False
+      param.requires_grad = False
 
    num_classes = 2
    model.out_head = torch.nn.Linear(
@@ -311,7 +311,7 @@ if __name__ == "__main__":
    print("Outputs:\n", outputs)
    print("Outputs dimension", outputs.shape)
    
-   device = "mps"
+   device = "cuda"
    model.to(device)
 
    train_accuracy = calc_accuracy_loader(train_loader, model, device, num_batches=10)
@@ -334,15 +334,26 @@ if __name__ == "__main__":
    start_time = time.time()
    torch.manual_seed(123)
    optimizer = torch.optim.AdamW(model.parameters(), lr=5e-5, weight_decay=0.1)
-   num_epochs = 2
+   num_epochs = 10
 
-   train_losses, val_losses, train_accs, val_accs, examples_seen = train_classifier_simple(model, train_loader, val_loader, optimizer, device, num_epochs=num_epochs, eval_freq=50, eval_iter=5),
+   train_losses, val_losses, train_accs, val_accs, examples_seen = train_classifier_simple(model, train_loader, val_loader, optimizer, device, num_epochs=num_epochs, eval_freq=50, eval_iter=5)
    end_time = time.time()
    execution_time_minute = (end_time - start_time) / 60
    print(f"Training completed in {execution_time_minute:.2f} minutes>")
-   epochs_tensor = torch.linspace(0, num_epochs, len(train_loses))
+   epochs_tensor = torch.linspace(0, num_epochs, len(train_losses))
    examples_seen_tensor = torch.linspace(0, examples_seen, len(train_losses))
    plot_values(epochs_tensor, examples_seen_tensor, train_losses, val_losses)
 
-   
+   epochs_tensor = torch.linspace(0, num_epochs, len(train_accs))
+   examples_seen_tensor = torch.linspace(0, examples_seen, len(train_accs))
+   plot_values(epochs_tensor, examples_seen_tensor, train_accs, val_accs, label="accuracy")
 
+   train_accuracy = calc_accuracy_loader(train_loader, model, device)
+   val_accuracy = calc_accuracy_loader(val_loader, model, device)
+   test_accuracy = calc_accuracy_loader(test_loader, model, device)
+
+   print(f"Training accuracy: {train_accuracy * 100: .2f}%")
+   print(f"Validation accuracy: {val_accuracy * 100: .2f}%")
+   print(f"Test accuracy: {test_accuracy * 100: .2f}%")
+
+   torch.save(model.state_dict(), "review-classifier.pth")
