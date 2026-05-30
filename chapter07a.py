@@ -10,6 +10,8 @@ from gpt_download import download_and_load_gpt2
 from gpt import GPTModel
 from gpt_download import load_weights_into_gpt
 from chapter05 import calc_loss_loader, train_model_simple
+import time
+from tqdm import tqdm
 
 def generate(model, idx, max_new_tokens, context_size, temperature=0.0, top_k=None, eos_id=None):
    for _ in range(max_new_tokens):
@@ -171,19 +173,19 @@ if __name__ == "__main__":
    print(len(test_data))
    print(len(val_data))
 
-   inputs_1 = [0, 1, 2, 3, 4]
-   inputs_2 = [5, 6]
-   inputs_3 = [7, 8, 9]
-   batch = (inputs_1, inputs_2, inputs_3)
+   #inputs_1 = [0, 1, 2, 3, 4]
+   #inputs_2 = [5, 6]
+   #inputs_3 = [7, 8, 9]
+   #batch = (inputs_1, inputs_2, inputs_3)
    #print(custom_collate_draft_1(batch))
 
    #inputs, targets = custom_collate_draft_2(batch)
    #print(inputs)
    #print(targets)
 
-   inputs, targets = custom_collate_fn(batch)
-   print(inputs)
-   print(targets)
+   #inputs, targets = custom_collate_fn(batch)
+   #print(inputs)
+   #print(targets)
 
    device = 'cpu'
    tokenizer = tiktoken.get_encoding("gpt2")
@@ -233,34 +235,34 @@ if __name__ == "__main__":
       "context_length": 1024,
       "drop_rate": 0.0,
       "qkv_bias": True,
-      "emb_dim": 1024,
-      "n_layers": 24,
-      "n_heads": 16
+      "emb_dim": 1280,
+      "n_layers": 36,
+      "n_heads": 20
    }
    
-   model_size = "355M"
+   model_size = "774M"
    
    settings, params = download_and_load_gpt2(model_size=model_size, models_dir="gpt2")
    
    model = GPTModel(CONFIG)
    load_weights_into_gpt(model, params)
-   model.eval()
-   
-   torch.manual_seed(123)
-   input_text = format_input(val_data[0])
-   print("-----------")
-   print(input_text)
+   #model.eval()
+   #
+   #torch.manual_seed(123)
+   #input_text = format_input(val_data[0])
+   #print("-----------")
+   #print(input_text)
 
-   token_ids = generate(model=model,
-                        idx=text_to_token_ids(input_text, tokenizer),
-                        max_new_tokens=35,
-                        context_size=CONFIG["context_length"],
-                        eos_id=50256)
-   generate_text = token_ids_to_text(token_ids, tokenizer)
-   response_text = generate_text
-   print("-----------")
-   print(response_text)
-   print("-----------")
+   #token_ids = generate(model=model,
+   #                     idx=text_to_token_ids(input_text, tokenizer),
+   #                     max_new_tokens=35,
+   #                     context_size=CONFIG["context_length"],
+   #                     eos_id=50256)
+   #generated_text = token_ids_to_text(token_ids, tokenizer)
+   #response_text = generated_text
+   #print("-----------")
+   #print(response_text)
+   #print("-----------")
 
    device = "cuda"
    model.to(device)
@@ -272,3 +274,49 @@ if __name__ == "__main__":
    print("Training losss:", train_loss)
    print("Validation losss:", val_loss)
 
+   start_time = time.time()
+   optimizer = torch.optim.AdamW(model.parameters(), lr=0.00005, weight_decay=0.1)
+   num_epochs = 5
+   train_losses, val_losses, tokens_seen = train_model_simple(
+           model, train_loader, val_loader, optimizer, device,
+           num_epochs=num_epochs, eval_freq=5, eval_iter=5,
+           start_context=format_input(val_data[0]), tokenizer=tokenizer)
+   end_time = time.time()
+   execution_time_minutes = (end_time - start_time) / 60
+   print(f"Training completed in {execution_time_minutes: .2f} minute")
+
+   for entry in test_data[:3]:
+      input_text = format_input(entry)
+      token_ids = generate(model=model,
+                           idx=text_to_token_ids(input_text, tokenizer).to(device),
+                           max_new_tokens=256,
+                           context_size=CONFIG["context_length"],
+                           eos_id=50256)
+      generated_text = token_ids_to_text(token_ids, tokenizer)
+
+      response_text = (generated_text[len(input_text):])
+      print(input_text)
+      print(f"\nCorrect response\n>>{entry['output']}")
+      print(f"\nModel response\n>>{response_text}")
+      print("------------")
+
+   
+   for i, entry in tqdm(enumerate(test_data), total=len(test_data)):
+      input_text = format_input(entry)
+
+      token_ids = generate(
+              model=model,
+              idx=text_to_token_ids(input_text, tokenizer).to(device),
+              max_new_tokens=256,
+              context_size=CONFIG["context_length"],
+              eos_id=50256)
+      generated_text = token_ids_to_text(token_ids, tokenizer)
+
+      response_text = (generated_text[len(input_text):]).replace("### Response.", "").strip()
+      test_data[i]["model_response"] = response_text
+
+   with open("instruction-data-with-response-774m-5-epoch.json", "w") as file:
+      json.dump(test_data, file, indent=4)
+
+   torch.save(model.state_dict(), "gpt-355m-sft-5-epoch.pth")
+   print("Model saved")
